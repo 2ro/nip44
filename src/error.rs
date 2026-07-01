@@ -6,6 +6,10 @@ pub enum Error {
     #[error("Base64 decode: {0}")]
     Base64Decode(#[from] base64::DecodeError),
 
+    /// Ciphertext portion of a v3 payload is too short
+    #[error("Ciphertext is too short")]
+    CiphertextTooShort,
+
     /// HKDF Length
     #[error("Invalid Length for HKDF: {0}")]
     HkdfLength(usize),
@@ -22,17 +26,37 @@ pub enum Error {
     #[error("Invalid Padding")]
     InvalidPadding,
 
+    /// Kind does not match the expected kind (v3)
+    #[error("Kind mismatch")]
+    KindMismatch,
+
     /// Message is empty
     #[error("Message is empty")]
     MessageIsEmpty,
 
-    /// Message is too long (max len 4_294_967_296 - 128)
+    /// Message is too long (v2 max len 4_294_967_296 - 128, v3 max len 2^31 - 1)
     #[error("Message is too long")]
     MessageIsTooLong,
+
+    /// Payload is too short (v3)
+    #[error("Payload is too short")]
+    PayloadTooShort,
 
     /// Random source failed
     #[error("Random source failed")]
     RandOsError(rand_core::OsError),
+
+    /// Scope is not valid UTF-8 (v3)
+    #[error("Scope is not valid UTF-8")]
+    ScopeInvalidUtf8,
+
+    /// Scope length is out of bounds (v3)
+    #[error("Scope length out of bounds")]
+    ScopeLengthOutOfBounds,
+
+    /// Scope does not match the expected scope (v3)
+    #[error("Scope mismatch")]
+    ScopeMismatch,
 
     /// Unsupported future version
     #[error("Encryption format is not yet supported")]

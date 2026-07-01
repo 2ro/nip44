@@ -11,8 +11,16 @@ use sha2::Sha256;
 mod error;
 pub use error::Error;
 
+mod v3;
+pub use v3::{
+    decrypt_v3, decrypt_v3_unverified_context, encrypt_v3, get_conversation_key_v3, payload_version,
+};
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_v3;
 
 struct MessageKeys([u8; 76]);
 
