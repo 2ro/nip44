@@ -3,7 +3,7 @@ use secp256k1::{SecretKey, XOnlyPublicKey, SECP256K1};
 
 // We use the test vectors from Paul Miller's javascript so we don't accidently
 // mistype anything
-const JSON_VECTORS: &'static str = include_str!("nip44.vectors.json");
+const JSON_VECTORS: &str = include_str!("nip44.vectors.json");
 
 #[test]
 fn test_valid_get_conversation_key() {
@@ -127,7 +127,7 @@ fn test_valid_encrypt_decrypt() {
 
         // Test conversation key
         let computed_conversation_key =
-            get_conversation_key(sec1, sec2.x_only_public_key(&SECP256K1).0);
+            get_conversation_key(sec1, sec2.x_only_public_key(SECP256K1).0);
         assert_eq!(
             computed_conversation_key, conversation_key,
             "Conversation key failure on ValidSec #{}",
@@ -136,7 +136,7 @@ fn test_valid_encrypt_decrypt() {
 
         // Test encryption with an overridden nonce
         let computed_ciphertext =
-            encrypt_inner(&conversation_key, &plaintext, Some(&nonce)).unwrap();
+            encrypt_inner(&conversation_key, plaintext, Some(&nonce)).unwrap();
         assert_eq!(
             computed_ciphertext, ciphertext,
             "Encryption does not match on ValidSec #{}",
@@ -144,7 +144,7 @@ fn test_valid_encrypt_decrypt() {
         );
 
         // Test decryption
-        let computed_plaintext = decrypt(&conversation_key, &ciphertext).unwrap();
+        let computed_plaintext = decrypt(&conversation_key, ciphertext).unwrap();
         assert_eq!(
             computed_plaintext, plaintext,
             "Decryption does not match on ValidSec #{}",
@@ -257,7 +257,7 @@ fn test_invalid_decrypt() {
         let ciphertext = vector.get("ciphertext").unwrap().as_str().unwrap();
         let note = vector.get("note").unwrap().as_str().unwrap();
 
-        let result = decrypt(&conversation_key, &ciphertext);
+        let result = decrypt(&conversation_key, ciphertext);
         assert!(result.is_err(), "Should not have decrypted: {}", note);
 
         let err = result.unwrap_err();
@@ -273,10 +273,8 @@ fn test_invalid_decrypt() {
 #[ignore]
 #[test]
 fn bench_encryption_inner() {
-    const SEC1HEX: &'static str =
-        "dc4b57c5fe856584b01aab34dad7454b0f715bdfab091bf0dbbe12f65c778838";
-    const SEC2HEX: &'static str =
-        "3072ab28ed7d5c2e4f5efbdcde5fb11455ab7f976225d1779a1751eb6400411a";
+    const SEC1HEX: &str = "dc4b57c5fe856584b01aab34dad7454b0f715bdfab091bf0dbbe12f65c778838";
+    const SEC2HEX: &str = "3072ab28ed7d5c2e4f5efbdcde5fb11455ab7f976225d1779a1751eb6400411a";
 
     let sec1bytes = hex::decode(SEC1HEX).unwrap();
     let sec1 = SecretKey::from_byte_array(sec1bytes.try_into().unwrap()).unwrap();
@@ -284,19 +282,19 @@ fn bench_encryption_inner() {
     let sec2bytes = hex::decode(SEC2HEX).unwrap();
     let sec2 = SecretKey::from_byte_array(sec2bytes.try_into().unwrap()).unwrap();
 
-    let (pub2, _) = sec2.x_only_public_key(&SECP256K1);
+    let (pub2, _) = sec2.x_only_public_key(SECP256K1);
 
     let shared = get_conversation_key(sec1, pub2);
 
     // Bench a maximum length message
-    let message: Vec<u8> = std::iter::repeat(0).take(65536 - 128).collect();
+    let message: Vec<u8> = std::iter::repeat_n(0, 65536 - 128).collect();
     let message = unsafe { String::from_utf8_unchecked(message) };
     let start = std::time::Instant::now();
     let rounds = 32768;
     for _ in 0..rounds {
         std::hint::black_box({
-            let encrypted = encrypt(&shared, &*message).unwrap();
-            let _decrypted = decrypt(&shared, &*encrypted).unwrap();
+            let encrypted = encrypt(&shared, &message).unwrap();
+            decrypt(&shared, &encrypted).unwrap()
         });
     }
     let elapsed = start.elapsed();
@@ -310,8 +308,8 @@ fn bench_encryption_inner() {
     let rounds = 32768;
     for _ in 0..rounds {
         std::hint::black_box({
-            let encrypted = encrypt(&shared, &*message).unwrap();
-            let _decrypted = decrypt(&shared, &*encrypted).unwrap();
+            let encrypted = encrypt(&shared, message).unwrap();
+            decrypt(&shared, &encrypted).unwrap()
         });
     }
     let elapsed = start.elapsed();
