@@ -96,7 +96,9 @@ fn pad(unpadded: &str) -> Result<Vec<u8>, Error> {
     if len < 1 {
         return Err(Error::MessageIsEmpty);
     }
-    if len > 4_294_967_296 - 128 {
+    // Compare in u64: the bound is 2^32, which overflows a 32-bit `usize`
+    // (armv7) at compile time. `len as u64` is exact on every target.
+    if len as u64 > 4_294_967_296_u64 - 128 {
         return Err(Error::MessageIsTooLong);
     }
 
