@@ -20,3 +20,5 @@ This crate also implements the draft NIP-44 v3 scheme alongside v2. The v3 API i
 v3 differs from v2 in that the version byte is `0x03`, message keys are derived per message with HKDF salt `"nip44-v3\x00" || nonce` over the raw ECDH secret, ChaCha20 runs with an all-zeroes 96-bit nonce, the plaintext carries a 4-byte big-endian length prefix (allowing up to 2^31 - 1 bytes), and the `kind` and `scope` context is carried in the payload and authenticated by the MAC. MAC and padding checks are constant time.
 
 The v3 implementation passes all official test vectors (`src/nip44v3.vectors.json`, copied from the specification repository).
+
+Built with AI pair-programming assistance (Claude)

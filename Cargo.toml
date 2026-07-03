@@ -1,11 +1,11 @@
 [package]
 name = "nip44"
-version = "0.1.0"
+version = "0.3.0"
 description = "nostr NIP-44 encryption code"
 authors = ["Mike Dilger <mike@mikedilger.com>"]
 license = "MIT"
-repository = "https://github.com/mikedilger/nip44"
-homepage = "https://github.com/mikedilger/nip44"
+repository = "https://github.com/2ro/nip44"
+homepage = "https://github.com/2ro/nip44"
 readme = "README.md"
 edition = "2021"
 
