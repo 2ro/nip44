@@ -22,6 +22,10 @@ pub enum Error {
     #[error("Invalid Padding")]
     InvalidPadding,
 
+    /// Invalid payload size
+    #[error("Invalid Payload Size")]
+    InvalidPayloadSize,
+
     /// Message is empty
     #[error("Message is empty")]
     MessageIsEmpty,

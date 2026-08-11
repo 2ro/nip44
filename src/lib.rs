@@ -144,11 +144,16 @@ fn encrypt_inner(
 
 /// Decrypt the base64 encrypted contents with a conversation key
 pub fn decrypt(conversation_key: &[u8; 32], base64_ciphertext: &str) -> Result<String, Error> {
-    if base64_ciphertext.as_bytes()[0] == b'#' {
+    if base64_ciphertext.starts_with('#') {
         return Err(Error::UnsupportedFutureVersion);
     }
     let binary_ciphertext: Vec<u8> =
         base64::engine::general_purpose::STANDARD.decode(base64_ciphertext)?;
+    // version (1) + nonce (32) + shortest padded buffer (2 + 32) + mac (32);
+    // anything shorter cannot be sliced apart below.
+    if binary_ciphertext.len() < 99 {
+        return Err(Error::InvalidPayloadSize);
+    }
     let version = binary_ciphertext[0];
     if version != 2 {
         return Err(Error::UnknownVersion);
