@@ -26,6 +26,10 @@ pub enum Error {
     #[error("Invalid Padding")]
     InvalidPadding,
 
+    /// Invalid payload size
+    #[error("Invalid Payload Size")]
+    InvalidPayloadSize,
+
     /// Kind does not match the expected kind (v3)
     #[error("Kind mismatch")]
     KindMismatch,

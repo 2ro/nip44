@@ -1,5 +1,10 @@
 use crate::*;
+use base64::Engine;
+use chacha20::cipher::{KeyIvInit, StreamCipher};
+use chacha20::ChaCha20;
+use hmac::{Hmac, Mac};
 use secp256k1::{SecretKey, XOnlyPublicKey, SECP256K1};
+use sha2::Sha256;
 
 // We use the test vectors from Paul Miller's javascript so we don't accidently
 // mistype anything
@@ -265,6 +270,76 @@ fn test_invalid_decrypt() {
             err, known_errors[i],
             "Unexpected error in invalid decrypt #{}",
             i
+        );
+    }
+}
+
+// Build a payload with a *valid* MAC over an arbitrary (possibly malformed)
+// ciphertext buffer, as a hostile peer who knows the conversation key could.
+fn forge_payload(conversation_key: &[u8; 32], nonce: &[u8; 32], buffer: &[u8]) -> String {
+    let keys = get_message_keys(conversation_key, nonce).unwrap();
+    let mut mac = Hmac::<Sha256>::new_from_slice(&keys.auth()).unwrap();
+    mac.update(nonce);
+    mac.update(buffer);
+    let mac_bytes = mac.finalize().into_bytes();
+    let mut pre_base64: Vec<u8> = vec![2];
+    pre_base64.extend_from_slice(nonce);
+    pre_base64.extend_from_slice(buffer);
+    pre_base64.extend_from_slice(&mac_bytes);
+    base64::engine::general_purpose::STANDARD.encode(&pre_base64)
+}
+
+#[test]
+fn test_decrypt_empty_ciphertext_errors() {
+    let conversation_key = [1u8; 32];
+    assert!(decrypt(&conversation_key, "").is_err());
+}
+
+#[test]
+fn test_decrypt_truncated_ciphertext_errors() {
+    let conversation_key = [1u8; 32];
+    for declen in [1usize, 2, 32, 33, 34, 40, 64, 65, 66, 98] {
+        let mut bytes = vec![2u8];
+        bytes.resize(declen, 0);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        assert!(
+            decrypt(&conversation_key, &b64).is_err(),
+            "payload with decoded length {} should error, not panic",
+            declen
+        );
+    }
+}
+
+#[test]
+fn test_decrypt_forged_short_buffer_errors() {
+    let conversation_key = [1u8; 32];
+    let nonce = [2u8; 32];
+    for buflen in [0usize, 1] {
+        let payload = forge_payload(&conversation_key, &nonce, &vec![0u8; buflen]);
+        assert!(
+            decrypt(&conversation_key, &payload).is_err(),
+            "valid-MAC payload with {}-byte buffer should error, not panic",
+            buflen
+        );
+    }
+}
+
+#[test]
+fn test_decrypt_forged_extended_length_marker_errors() {
+    // A buffer that decrypts to leading 0x0000 selects the extended (u32)
+    // length encoding, whose length field needs 6 bytes of buffer.
+    let conversation_key = [1u8; 32];
+    let nonce = [2u8; 32];
+    let keys = get_message_keys(&conversation_key, &nonce).unwrap();
+    for buflen in [2usize, 5] {
+        let mut buffer = vec![0u8; buflen];
+        let mut cipher = ChaCha20::new(&keys.encryption().into(), &keys.nonce().into());
+        cipher.apply_keystream(&mut buffer);
+        let payload = forge_payload(&conversation_key, &nonce, &buffer);
+        assert!(
+            decrypt(&conversation_key, &payload).is_err(),
+            "valid-MAC payload with {}-byte buffer should error, not panic",
+            buflen
         );
     }
 }
