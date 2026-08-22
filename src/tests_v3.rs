@@ -422,3 +422,171 @@ fn test_payload_version_dispatch() {
     let unknown = base64::engine::general_purpose::STANDARD.encode([1u8; 77]);
     assert_eq!(payload_version(&unknown), Err(Error::UnknownVersion));
 }
+
+// A truncated or otherwise malformed payload must always produce an error,
+// never a panic. This mirrors the v2 regression tests in tests.rs, with the
+// minimum derived from the v3 wire format rather than v2's 99 bytes:
+// version(1) + nonce(32) + mac(32) + kind(4) + scope_len(4) + ciphertext(4).
+#[test]
+fn test_v3_decrypt_truncated_payload_errors() {
+    // The empty string cannot be sliced at all
+    assert_eq!(
+        decrypt_v3(&TEST_CONVERSATION_KEY, "", 1, b""),
+        Err(Error::PayloadTooShort)
+    );
+    assert_eq!(
+        decrypt_v3_unverified_context(&TEST_CONVERSATION_KEY, ""),
+        Err(Error::PayloadTooShort)
+    );
+
+    // Every decoded length from 1 byte to well past the 77 byte minimum
+    for declen in 1..=120usize {
+        let mut bytes = vec![0u8; declen];
+        bytes[0] = 3;
+        let payload = base64::engine::general_purpose::STANDARD.encode(&bytes);
+
+        let result = decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 0, b"");
+        assert!(
+            result.is_err(),
+            "payload with decoded length {} should error, not panic",
+            declen
+        );
+        if declen < 77 {
+            assert_eq!(
+                result,
+                Err(Error::PayloadTooShort),
+                "payload with decoded length {} is below the v3 minimum",
+                declen
+            );
+        }
+        assert!(
+            decrypt_v3_unverified_context(&TEST_CONVERSATION_KEY, &payload).is_err(),
+            "unverified decrypt of decoded length {} should error, not panic",
+            declen
+        );
+    }
+
+    // Truncating a real payload at every prefix length must error too. The
+    // decoded bytes are cut and re-encoded, so that base64 decoding always
+    // succeeds and the parser itself is what is being exercised.
+    let payload = encrypt_v3(&TEST_CONVERSATION_KEY, b"pay 5 grin to goblin", 13, b"scope").unwrap();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&payload)
+        .unwrap();
+    for cut in 0..decoded.len() {
+        let truncated = base64::engine::general_purpose::STANDARD.encode(&decoded[..cut]);
+        assert!(
+            decrypt_v3(&TEST_CONVERSATION_KEY, &truncated, 13, b"scope").is_err(),
+            "payload truncated to {} bytes should error, not panic",
+            cut
+        );
+    }
+    // The untruncated payload still decrypts, so the sweep above is not
+    // passing for some unrelated reason.
+    assert_eq!(
+        decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 13, b"scope").unwrap(),
+        b"pay 5 grin to goblin"
+    );
+}
+
+// A hostile peer who holds the conversation key can forge a payload with a
+// valid MAC over an undersized ciphertext buffer, which is the v3 analogue of
+// the forged valid-MAC payloads in the v2 regression tests. Nothing here may
+// panic while reading the 4 byte length prefix or slicing the padding.
+#[test]
+fn test_v3_forged_valid_mac_short_ciphertext() {
+    // Under 4 bytes there is no room for the length prefix at all. With an
+    // empty scope such a payload is also under the 77 byte minimum, so the
+    // length check catches it before the MAC is even considered.
+    for buflen in 0..4usize {
+        let payload = assemble_v3_payload(
+            &TEST_CONVERSATION_KEY,
+            &TEST_NONCE,
+            1,
+            b"",
+            vec![0u8; buflen],
+        );
+        assert_eq!(
+            decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 1, b""),
+            Err(Error::PayloadTooShort),
+            "valid-MAC payload with a {} byte buffer must be rejected",
+            buflen
+        );
+    }
+
+    // A 4 byte scope pads the same payloads back over the 77 byte minimum, so
+    // the undersized ciphertext is what has to reject them, again before the
+    // MAC is considered.
+    for buflen in 0..4usize {
+        let payload = assemble_v3_payload(
+            &TEST_CONVERSATION_KEY,
+            &TEST_NONCE,
+            1,
+            b"pad4",
+            vec![0u8; buflen],
+        );
+        assert_eq!(
+            decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 1, b"pad4"),
+            Err(Error::CiphertextTooShort),
+            "valid-MAC payload with a {} byte buffer must be rejected",
+            buflen
+        );
+    }
+
+    // From 4 bytes up the buffer is parsed. These buffers are all shorter than
+    // anything encrypt_v3 produces, whose padding floor is 32 bytes, so this
+    // also records that decrypt_v3 is deliberately lenient about the padded
+    // length and only rejects a length prefix that overruns the buffer.
+    for buflen in 4..8usize {
+        let mut padded = vec![0u8; buflen];
+        let payload =
+            assemble_v3_payload(&TEST_CONVERSATION_KEY, &TEST_NONCE, 1, b"", padded.clone());
+        assert!(
+            decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 1, b"")
+                .unwrap()
+                .is_empty(),
+            "a zero length prefix in a {} byte buffer yields an empty plaintext",
+            buflen
+        );
+
+        // A length prefix that runs past the end of the buffer is bad padding
+        padded[0..4].copy_from_slice(&(buflen as u32).to_be_bytes());
+        let payload = assemble_v3_payload(&TEST_CONVERSATION_KEY, &TEST_NONCE, 1, b"", padded);
+        assert_eq!(
+            decrypt_v3(&TEST_CONVERSATION_KEY, &payload, 1, b""),
+            Err(Error::InvalidPadding),
+            "an overrunning length prefix in a {} byte buffer must be rejected",
+            buflen
+        );
+    }
+}
+
+// The scope length is attacker controlled and is used to slice the payload,
+// so every value it can claim for a payload of a given size must error rather
+// than panic, whether it fits, leaves too little ciphertext, or runs past the
+// end of the payload entirely.
+#[test]
+fn test_v3_scope_length_boundaries() {
+    // 90 bytes leaves 17 bytes after the 73 byte header, so scope lengths up
+    // to 13 leave a parseable ciphertext, 14 to 17 leave one that is too
+    // short, and anything above 17 runs off the end.
+    let mut decoded = vec![0u8; 90];
+    decoded[0] = 3;
+    for scope_len in 0..=24u32 {
+        decoded[69..73].copy_from_slice(&scope_len.to_be_bytes());
+        let payload = base64::engine::general_purpose::STANDARD.encode(&decoded);
+        assert!(
+            decrypt_v3_unverified_context(&TEST_CONVERSATION_KEY, &payload).is_err(),
+            "scope length {} should error, not panic",
+            scope_len
+        );
+    }
+
+    // A scope length that cannot be a valid usize offset at all
+    decoded[69..73].copy_from_slice(&u32::MAX.to_be_bytes());
+    let payload = base64::engine::general_purpose::STANDARD.encode(&decoded);
+    assert_eq!(
+        decrypt_v3_unverified_context(&TEST_CONVERSATION_KEY, &payload),
+        Err(Error::ScopeLengthOutOfBounds)
+    );
+}
