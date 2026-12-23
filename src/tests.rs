@@ -405,3 +405,58 @@ fn bench_encryption_inner() {
         percharx10 % 10
     );
 }
+
+// Encrypt an arbitrary, already padded buffer and give it a *valid* MAC.
+fn forge_padded(conversation_key: &[u8; 32], nonce: &[u8; 32], mut padded: Vec<u8>) -> String {
+    let keys = get_message_keys(conversation_key, nonce).unwrap();
+    let mut cipher = ChaCha20::new(&keys.encryption().into(), &keys.nonce().into());
+    cipher.apply_keystream(&mut padded);
+    forge_payload(conversation_key, nonce, &padded)
+}
+
+// The extended length is an attacker controlled u32. Adding the 6 byte prefix
+// to it overflows a 32-bit usize, which used to slip past the bounds check and
+// panic. This can only fail on 32-bit targets, so CI also runs the tests on
+// i686.
+#[test]
+fn test_decrypt_forged_huge_extended_length_errors() {
+    for claimed in [u32::MAX, u32::MAX - 5, u32::MAX - 6, 1 << 31, 65536] {
+        let mut padded = vec![0u8; 38];
+        padded[2..6].copy_from_slice(&claimed.to_be_bytes());
+        let payload = forge_padded(&[1; 32], &[2; 32], padded);
+        assert_eq!(
+            decrypt(&[1; 32], &payload),
+            Err(Error::InvalidPadding),
+            "claimed length {}",
+            claimed
+        );
+    }
+}
+
+// NIP-44 only allows the extended prefix for lengths of 65536 and up, so that
+// a plaintext has exactly one valid length encoding.
+#[test]
+fn test_decrypt_non_canonical_extended_length_errors() {
+    for len in [0usize, 1, 5, 65535] {
+        let mut padded = vec![0u8; 2];
+        padded.extend_from_slice(&(len as u32).to_be_bytes());
+        padded.extend(std::iter::repeat_n(b'a', len));
+        padded.resize(6 + calc_padding(len), 0);
+        let payload = forge_padded(&[1; 32], &[2; 32], padded);
+        assert_eq!(
+            decrypt(&[1; 32], &payload),
+            Err(Error::InvalidPadding),
+            "extended prefix with length {}",
+            len
+        );
+    }
+}
+
+#[test]
+fn test_roundtrip_around_extended_length_threshold() {
+    for len in [65535usize, 65536, 65537] {
+        let message = "a".repeat(len);
+        let payload = encrypt(&[1; 32], &message).unwrap();
+        assert_eq!(decrypt(&[1; 32], &payload).unwrap(), message);
+    }
+}
