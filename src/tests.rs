@@ -460,3 +460,16 @@ fn test_roundtrip_around_extended_length_threshold() {
         assert_eq!(decrypt(&[1; 32], &payload).unwrap(), message);
     }
 }
+
+// Errors get logged, so they must not carry the decrypted message.
+#[test]
+fn test_decrypt_invalid_utf8_error_hides_plaintext() {
+    let mut padded = vec![0, 8];
+    padded.extend_from_slice(b"secret!\xff");
+    padded.resize(34, 0);
+    let err = decrypt(&[1; 32], &forge_padded(&[1; 32], &[2; 32], padded)).unwrap_err();
+    assert!(matches!(err, Error::Utf8Decode(_)));
+    // "secret" as Debug prints a byte slice
+    let debug = format!("{:?}", err);
+    assert!(!debug.contains("115, 101, 99"), "leaked: {}", debug);
+}

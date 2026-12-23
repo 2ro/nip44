@@ -205,5 +205,5 @@ pub fn decrypt(conversation_key: &[u8; 32], base64_ciphertext: &str) -> Result<S
         return Err(Error::InvalidPadding);
     }
     let unpadded = &buffer[lensize..lensize + unpadded_len];
-    Ok(String::from_utf8(unpadded.to_vec())?)
+    Ok(std::str::from_utf8(unpadded)?.to_owned())
 }
