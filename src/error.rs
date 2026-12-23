@@ -70,9 +70,10 @@ pub enum Error {
     #[error("Encryption format is unknown")]
     UnknownVersion,
 
-    // UTF8 Decode
+    /// The decrypted message is not valid UTF-8. This deliberately does not hold
+    /// a `FromUtf8Error`, which would carry the decrypted message into logs.
     #[error("UTF8 Decode: {0}")]
-    Utf8Decode(#[from] std::string::FromUtf8Error),
+    Utf8Decode(#[from] std::str::Utf8Error),
 }
 
 impl From<rand_core::OsError> for Error {

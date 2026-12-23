@@ -22,6 +22,9 @@ mod tests;
 #[cfg(test)]
 mod tests_v3;
 
+/// Plaintexts of this many bytes or more use the 6 byte extended length prefix
+const EXTENDED_PREFIX_THRESHOLD: usize = 65536;
+
 struct MessageKeys([u8; 76]);
 
 impl MessageKeys {
@@ -103,7 +106,7 @@ fn pad(unpadded: &str) -> Result<Vec<u8>, Error> {
     }
 
     let mut padded: Vec<u8> = Vec::new();
-    if len < 65536 {
+    if len < EXTENDED_PREFIX_THRESHOLD {
         padded.extend_from_slice(&(len as u16).to_be_bytes());
     } else {
         padded.extend_from_slice(&(0_u16).to_be_bytes());
@@ -188,19 +191,19 @@ pub fn decrypt(conversation_key: &[u8; 32], base64_ciphertext: &str) -> Result<S
     if unpadded_len == 0 {
         lensize = 6;
         unpadded_len = u32::from_be_bytes(buffer[2..6].try_into().unwrap()) as usize;
+        // The extended prefix is only valid for lengths that need it.
+        if unpadded_len < EXTENDED_PREFIX_THRESHOLD {
+            return Err(Error::InvalidPadding);
+        }
     }
-    if buffer.len() < lensize + unpadded_len {
-        return Err(Error::InvalidPadding);
-    }
-    let unpadded = &buffer[lensize..lensize + unpadded_len];
-    if unpadded.is_empty() {
-        return Err(Error::MessageIsEmpty);
-    }
-    if unpadded.len() != unpadded_len {
+    // The length is attacker controlled, and adding to it can overflow a 32-bit
+    // `usize`, so compare by subtracting. The buffer is at least 34 bytes long.
+    if unpadded_len > buffer.len() - lensize {
         return Err(Error::InvalidPadding);
     }
     if buffer.len() != lensize + calc_padding(unpadded_len) {
         return Err(Error::InvalidPadding);
     }
-    Ok(String::from_utf8(unpadded.to_vec())?)
+    let unpadded = &buffer[lensize..lensize + unpadded_len];
+    Ok(std::str::from_utf8(unpadded)?.to_owned())
 }
